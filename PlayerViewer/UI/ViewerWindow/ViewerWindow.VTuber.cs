@@ -611,8 +611,8 @@ namespace PlayerViewer.UI
                 float half = (ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X) * 0.5f;
                 if (Widgets.Button("Copy OBS URL", new Vector2(half, 0), accent: true))
                 {
-                    ImGui.SetClipboardText(url);
-                    _obsCopyNote = "Copied to clipboard!";
+                    bool ok = CopyToClipboard(url);
+                    _obsCopyNote = ok ? "Copied to clipboard!" : "Copy failed (install wl-copy or xclip)";
                     _obsCopyNoteUntil = _obsFrameClock.Elapsed.TotalSeconds + 2.5;
                 }
                 ImGui.SameLine();
@@ -888,6 +888,55 @@ namespace PlayerViewer.UI
                 label,
                 () => Widgets.ProgressBar(Math.Clamp(fraction, 0f, 1f), new Vector2(-1, 0), overlay)
             );
+        }
+
+        static bool CopyToClipboard(string text)
+        {
+            ImGui.SetClipboardText(text);
+            if (OperatingSystem.IsWindows())
+                return true;
+
+            if (OperatingSystem.IsMacOS())
+                return PipeToCommand("pbcopy", "", text);
+
+            // Linux: ImGui.NET has no Wayland/X11 clipboard backend here, so invoke the OS tool.
+            // On Wayland, wl-copy forks a daemon to serve the selection; leave stdout/stderr
+            // unredirected so the parent process exits immediately instead of blocking on pipes.
+            if (Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") != null)
+            {
+                if (PipeToCommand("wl-copy", "", text))
+                    return true;
+            }
+            if (PipeToCommand("xclip", "-selection clipboard", text))
+                return true;
+            if (PipeToCommand("xsel", "--clipboard --input", text))
+                return true;
+            if (PipeToCommand("wl-copy", "", text))
+                return true;
+            return false;
+        }
+
+        static bool PipeToCommand(string exe, string args, string stdinText)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(exe, args)
+                {
+                    RedirectStandardInput = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using var p = Process.Start(psi);
+                if (p == null)
+                    return false;
+                p.StandardInput.Write(stdinText);
+                p.StandardInput.Close();
+                return p.WaitForExit(1500) && p.ExitCode == 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         static void OpenUrl(string url)
