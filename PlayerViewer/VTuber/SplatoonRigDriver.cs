@@ -81,10 +81,16 @@ namespace PlayerViewer.VTuber
         }
 
         /// <summary>
-        /// Applies the smoothed tracking frame onto <paramref name="scene"/>'s human skeleton
-        /// and facial materials.
+        /// Applies the smoothed tracking frame (and optional real-time microphone audio visemes)
+        /// onto <paramref name="scene"/>'s human skeleton and facial materials.
         /// </summary>
-        public void Apply(PlayerScene scene, in FaceTrackFrame track, VTuberConfig cfg, float dt)
+        public void Apply(
+            PlayerScene scene,
+            in FaceTrackFrame track,
+            in VisemeFrame audioVisemes,
+            VTuberConfig cfg,
+            float dt
+        )
         {
             if (scene?.Human?.Skeleton == null || scene.Human.ModelAsset == null)
                 return;
@@ -132,12 +138,14 @@ namespace PlayerViewer.VTuber
             }
 
             // --- 2. Facial Expressions & Bones ---
-            // Swap L/R blendshapes when mirrored so raising your right eyebrow raises the
-            // eyebrow on the right side of the screen (character's left!).
-            float smileL = (cfg.Mirror ? track.MouthSmileRight : track.MouthSmileLeft) * cfg.MouthSmileGain;
-            float smileR = (cfg.Mirror ? track.MouthSmileLeft : track.MouthSmileRight) * cfg.MouthSmileGain;
-            float frownL = (cfg.Mirror ? track.MouthFrownRight : track.MouthFrownLeft) * cfg.MouthSmileGain;
-            float frownR = (cfg.Mirror ? track.MouthFrownLeft : track.MouthFrownRight) * cfg.MouthSmileGain;
+            // Swap L/R blendshapes when mirrored so raising your right eyebrow or smirking right
+            // moves the right side of the screen (character's left!).
+            float rawSmileL = cfg.Mirror ? track.MouthSmileRight : track.MouthSmileLeft;
+            float rawSmileR = cfg.Mirror ? track.MouthSmileLeft : track.MouthSmileRight;
+            float rawFrownL = cfg.Mirror ? track.MouthFrownRight : track.MouthFrownLeft;
+            float rawFrownR = cfg.Mirror ? track.MouthFrownLeft : track.MouthFrownRight;
+            float rawStretchL = cfg.Mirror ? track.MouthStretchRight : track.MouthStretchLeft;
+            float rawStretchR = cfg.Mirror ? track.MouthStretchLeft : track.MouthStretchRight;
             float cheekL = cfg.Mirror ? track.CheekSquintRight : track.CheekSquintLeft;
             float cheekR = cfg.Mirror ? track.CheekSquintLeft : track.CheekSquintRight;
             float browDownL = cfg.Mirror ? track.BrowDownRight : track.BrowDownLeft;
@@ -146,57 +154,121 @@ namespace PlayerViewer.VTuber
             float browOutR = cfg.Mirror ? track.BrowOuterUpLeft : track.BrowOuterUpRight;
             float browInner = track.BrowInnerUp;
 
-            float jawRaw = Math.Max(0f, track.JawOpen - 0.04f) / 0.96f;
-            float jawOpen = Math.Clamp(jawRaw * cfg.MouthOpenGain, 0f, 1f);
-            float funnel = Math.Clamp(track.MouthFunnel, 0f, 1f);
-            float pucker = Math.Clamp(track.MouthPucker, 0f, 1f);
-            float smileAvg = Math.Clamp((smileL + smileR) * 0.5f, 0f, 1.2f);
+            // Proportional webcam mouth opening: slight jaw opening opens the model slightly,
+            // half-open opens halfway, and full open reaches the model's full range cleanly.
+            float lipSeal = Math.Clamp(
+                track.MouthClose * 0.55f + 0.5f * (track.MouthPressLeft + track.MouthPressRight) * 0.30f,
+                0f,
+                0.85f
+            );
+            float camOpenRaw = Math.Max(0f, track.JawOpen - lipSeal * 0.45f);
+            float camOpenNorm = Math.Clamp((camOpenRaw - 0.04f) / 0.72f, 0f, 1.15f);
+            float camOpen = Math.Clamp(MathF.Pow(camOpenNorm, 0.90f) * cfg.MouthOpenGain, 0f, 1.10f);
+
+            // Proportional webcam expression curves (natural smiles, frowns, smirks, puckers)
+            float smileL = Math.Clamp(ShapeCurve(rawSmileL, 0.06f, 0.74f, 0.88f) * cfg.MouthSmileGain, 0f, 1.15f);
+            float smileR = Math.Clamp(ShapeCurve(rawSmileR, 0.06f, 0.74f, 0.88f) * cfg.MouthSmileGain, 0f, 1.15f);
+            float frownL = Math.Clamp(ShapeCurve(rawFrownL, 0.05f, 0.62f, 0.88f) * cfg.MouthSmileGain, 0f, 1.15f);
+            float frownR = Math.Clamp(ShapeCurve(rawFrownR, 0.05f, 0.62f, 0.88f) * cfg.MouthSmileGain, 0f, 1.15f);
+            float camStretchL = Math.Clamp(ShapeCurve(rawStretchL, 0.06f, 0.68f, 0.90f) * cfg.MouthSmileGain, 0f, 1.0f);
+            float camStretchR = Math.Clamp(ShapeCurve(rawStretchR, 0.06f, 0.68f, 0.90f) * cfg.MouthSmileGain, 0f, 1.0f);
+            float camFunnel = Math.Clamp(ShapeCurve(track.MouthFunnel, 0.06f, 0.65f, 0.88f) * cfg.MouthSmileGain, 0f, 1.10f);
+            float camPucker = Math.Clamp(ShapeCurve(track.MouthPucker, 0.08f, 0.70f, 0.90f) * cfg.MouthSmileGain, 0f, 1.10f);
+            float mouthShift = Math.Clamp((track.MouthRight - track.MouthLeft) * mirrorSign * cfg.MouthSmileGain, -1f, 1f);
+            float pout = Math.Clamp(track.MouthShrugLower * cfg.MouthSmileGain, 0f, 1f);
+
+            // Real-time microphone audio visemes (A / I / U / E / O / S)
+            // Blended smoothly with webcam: audio drives crisp vowel/syllable shapes while
+            // webcam preserves your smile, frown, smirk, and silent mouth expressions!
+            float audioOpen = 0f,
+                audioWide = 0f,
+                audioRound = 0f,
+                audioPucker = 0f;
+            if (cfg.AudioLipSyncEnabled && audioVisemes.Volume > 0.01f)
+            {
+                audioOpen = Math.Clamp(
+                    audioVisemes.A * 0.95f
+                        + audioVisemes.O * 0.76f
+                        + audioVisemes.E * 0.56f
+                        + audioVisemes.U * 0.34f
+                        + audioVisemes.I * 0.26f
+                        + audioVisemes.S * 0.18f,
+                    0f,
+                    1.05f
+                );
+                audioWide = Math.Clamp(
+                    audioVisemes.I * 0.90f
+                        + audioVisemes.E * 0.60f
+                        + audioVisemes.S * 0.32f
+                        + audioVisemes.A * 0.18f,
+                    0f,
+                    1.0f
+                );
+                audioRound = Math.Clamp(audioVisemes.O * 0.88f + audioVisemes.U * 1.0f, 0f, 1.05f);
+                audioPucker = Math.Clamp(audioVisemes.U * 1.0f + audioVisemes.O * 0.45f, 0f, 1.0f);
+            }
+
+            float jawOpen = Math.Clamp(Math.Max(camOpen, audioOpen), 0f, 1.10f);
+            float funnel = Math.Clamp(Math.Max(camFunnel, audioRound), 0f, 1.10f);
+            float pucker = Math.Clamp(Math.Max(camPucker, audioPucker), 0f, 1.10f);
+            float stretchL = Math.Clamp(Math.Max(camStretchL, audioWide * 0.85f), 0f, 1.05f);
+            float stretchR = Math.Clamp(Math.Max(camStretchR, audioWide * 0.85f), 0f, 1.05f);
+
+            float smileAvg = Math.Clamp((smileL + smileR) * 0.5f, 0f, 1.15f);
+            float frownAvg = Math.Clamp((frownL + frownR) * 0.5f, 0f, 1.15f);
             float squintAvg = (track.EyeSquintLeft + track.EyeSquintRight) * 0.5f;
 
             // Expression overrides bias facial bones & eyelids cleanly
             switch (Expression)
             {
                 case VTuberExpression.Happy:
-                    smileL = Math.Max(smileL, 0.85f);
-                    smileR = Math.Max(smileR, 0.85f);
-                    cheekL = Math.Max(cheekL, 0.7f);
-                    cheekR = Math.Max(cheekR, 0.7f);
+                    smileL = Math.Max(smileL, 0.90f);
+                    smileR = Math.Max(smileR, 0.90f);
+                    cheekL = Math.Max(cheekL, 0.75f);
+                    cheekR = Math.Max(cheekR, 0.75f);
                     break;
                 case VTuberExpression.Angry:
                     browDownL = Math.Max(browDownL, 0.9f);
                     browDownR = Math.Max(browDownR, 0.9f);
-                    frownL = Math.Max(frownL, 0.5f);
-                    frownR = Math.Max(frownR, 0.5f);
+                    frownL = Math.Max(frownL, 0.75f);
+                    frownR = Math.Max(frownR, 0.75f);
                     break;
                 case VTuberExpression.Surprised:
                     browInner = Math.Max(browInner, 0.9f);
                     browOutL = Math.Max(browOutL, 0.85f);
                     browOutR = Math.Max(browOutR, 0.85f);
-                    jawOpen = Math.Max(jawOpen, 0.65f);
-                    funnel = Math.Max(funnel, 0.7f);
+                    jawOpen = Math.Max(jawOpen, 0.75f);
+                    funnel = Math.Max(funnel, 0.80f);
                     break;
                 case VTuberExpression.Smirk:
-                    smileL = Math.Max(smileL, 0.8f);
-                    smileR = Math.Min(smileR, 0.15f);
+                    smileL = Math.Max(smileL, 0.90f);
+                    smileR = Math.Min(smileR, 0.10f);
+                    frownR = Math.Max(frownR, 0.25f);
                     browOutL = Math.Max(browOutL, 0.55f);
                     break;
             }
 
-            // Jaw bone (Mouth_Joe): positive local Z rotates chin downward (0..48 deg)
+            // Jaw bone (Mouth_Joe): proportional 0..62 deg (subtle when slightly open, full when wide)
             if (skel.SearchBone("Mouth_Joe") is STBone jaw)
             {
-                float jawDeg = jawOpen * 46f;
+                float tuckDeg =
+                    (1f - Math.Min(jawOpen * 3f, 1f))
+                    * Math.Clamp(frownAvg * 0.45f + lipSeal * 0.45f + pout * 0.35f, 0f, 1f)
+                    * 7f;
+                float jawDeg = Math.Clamp(jawOpen * 62f - tuckDeg, -8f, 70f);
                 var jawRot = Quaternion.FromAxisAngle(Vector3.UnitZ, MathHelper.DegreesToRadians(jawDeg));
                 jaw.AnimationController.Rotation = jaw.Rotation * jawRot;
             }
 
-            // Mouth corners (local X = UP, local Z = OUTWARD for both L and R)
-            ApplyMouthCorner(skel, "Mouth_Corner_L", smileL, frownL, funnel, pucker, jawOpen);
-            ApplyMouthCorner(skel, "Mouth_Corner_R", smileR, frownR, funnel, pucker, jawOpen);
+            // Mouth corners in Head space:
+            //   dP.X = UP/DOWN, dP.Y = FORWARD/BACK, dP.Z = CHAR LEFT (+ for L outward, - for R outward!)
+            //   rotY = corner upturn (+ for L, - for R!)
+            ApplyMouthCorner(skel, "Mouth_Corner_L", +1f, smileL, frownL, stretchL, funnel, pucker, pout, jawOpen, mouthShift);
+            ApplyMouthCorner(skel, "Mouth_Corner_R", -1f, smileR, frownR, stretchR, funnel, pucker, pout, jawOpen, mouthShift);
 
             // Cheeks (local X = UP, range 0..0.036)
-            ApplyCheek(skel, "Head_Cheek_L", Math.Clamp(cheekL * 0.65f + smileL * 0.45f, 0f, 1f));
-            ApplyCheek(skel, "Head_Cheek_R", Math.Clamp(cheekR * 0.65f + smileR * 0.45f, 0f, 1f));
+            ApplyCheek(skel, "Head_Cheek_L", Math.Clamp(cheekL * 0.65f + smileL * 0.50f, 0f, 1.1f));
+            ApplyCheek(skel, "Head_Cheek_R", Math.Clamp(cheekR * 0.65f + smileR * 0.50f, 0f, 1.1f));
 
             // Eyebrows (local X = UP, range -0.020..+0.020; welded Eyebrow part follows!)
             float browLiftL = Math.Clamp((browOutL * 0.65f + browInner * 0.45f - browDownL * 0.9f) * cfg.BrowGain, -1f, 1f);
@@ -227,7 +299,13 @@ namespace PlayerViewer.VTuber
             ApplyEyeGaze(scene, track, cfg, mirrorSign);
 
             // --- 5. Mouth Shape Visibility (Mouth00..Mouth04) ---
-            ApplyMouthShape(scene, cfg, jawOpen, smileAvg, funnel, pucker, dt);
+            ApplyMouthShape(scene, cfg, jawOpen, smileAvg, frownAvg, funnel, pucker, MathF.Abs(smileL - smileR), dt);
+        }
+
+        static float ShapeCurve(float raw, float deadzone, float fullAt, float gamma)
+        {
+            float n = Math.Clamp((raw - deadzone) / Math.Max(0.05f, fullAt - deadzone), 0f, 1.25f);
+            return MathF.Pow(n, gamma);
         }
 
         static void ResetBoneRotation(STSkeleton skel, string name)
@@ -259,34 +337,48 @@ namespace PlayerViewer.VTuber
         static void ApplyMouthCorner(
             STSkeleton skel,
             string name,
+            float sideSign, // +1 for Mouth_Corner_L (outward = +Z), -1 for Mouth_Corner_R (outward = -Z)
             float smile,
             float frown,
+            float stretch,
             float funnel,
             float pucker,
-            float jawOpen
+            float pout,
+            float jawOpen,
+            float mouthShift
         )
         {
             var bone = skel.SearchBone(name);
             if (bone == null)
                 return;
 
-            float upDown = Math.Clamp(smile * 0.9f - frown * 0.8f, -1f, 1.1f);
-            float roundness = Math.Clamp(Math.Max(funnel, pucker * 0.9f), 0f, 1f);
-            float widen = Math.Clamp(smile * 0.65f - roundness * 0.95f - jawOpen * 0.15f, -1f, 1f);
-
-            // Measured safe Splatoon range: dPos.X in [-0.028..+0.036], dPos.Z in [-0.045..+0.045]
-            var dp = new Vector3(
-                upDown * 0.030f - jawOpen * 0.008f,
-                roundness * 0.014f,
-                widen * 0.032f
+            float upDown = Math.Clamp(smile * 1.0f - frown * 0.95f - pout * 0.35f, -1.1f, 1.15f);
+            float roundness = Math.Clamp(Math.Max(funnel, pucker), 0f, 1.15f);
+            // Wide smile/stretch pulls outward (+sideSign*Z) and curves back along cheek (-Y);
+            // O/U funnel & pucker pull inward (-sideSign*Z) and forward (+Y).
+            float widen = Math.Clamp(
+                smile * 0.80f + stretch * 0.65f + jawOpen * 0.18f - roundness * 1.15f - frown * 0.25f,
+                -1.0f,
+                1.05f
             );
-            bone.AnimationController.Position = bone.Position + dp;
 
-            // Slight rotation for crisp smile upturn
-            float rotY = upDown * 18f;
-            bone.AnimationController.Rotation =
-                bone.Rotation
-                * Quaternion.FromAxisAngle(Vector3.UnitY, MathHelper.DegreesToRadians(rotY));
+            // Verified Nintendo ranges (Head space):
+            //   dP.X in [-0.028..+0.036] (vertical corner lift/drop)
+            //   dP.Y in [-0.018..+0.016] (follows cheek curve back when wide, forward when puckered)
+            //   dP.Z in [-0.060..+0.060] (symmetric outward/inward width!)
+            float dpX = Math.Clamp(upDown * 0.030f + jawOpen * (smile * 0.010f - 0.006f), -0.028f, 0.036f);
+            float dpY = Math.Clamp(-widen * 0.015f + roundness * 0.013f, -0.018f, 0.016f);
+            float dpZ = Math.Clamp(sideSign * widen * 0.056f + mouthShift * 0.018f, -0.066f, 0.066f);
+
+            bone.AnimationController.Position = bone.Position + new Vector3(dpX, dpY, dpZ);
+
+            // Symmetric corner upturn/downturn matching Nintendo's rotY and rotZ
+            float rotYDeg = sideSign * Math.Clamp(upDown * 22f - roundness * 10f, -26f, 26f);
+            float rotZDeg = Math.Clamp(upDown * 5f, -7f, 7f);
+            var deltaRot =
+                Quaternion.FromAxisAngle(Vector3.UnitY, MathHelper.DegreesToRadians(rotYDeg))
+                * Quaternion.FromAxisAngle(Vector3.UnitZ, MathHelper.DegreesToRadians(rotZDeg));
+            bone.AnimationController.Rotation = bone.Rotation * deltaRot;
         }
 
         static void ApplyCheek(STSkeleton skel, string name, float lift)
@@ -340,8 +432,8 @@ namespace PlayerViewer.VTuber
             else if (
                 Expression == VTuberExpression.Auto
                 && cfg.AutoHappyEyes
-                && smileAvg > 0.68f
-                && (blink > 0.45f || squintAvg > 0.55f)
+                && smileAvg > 0.80f
+                && (blink > 0.50f || squintAvg > 0.52f)
             )
             {
                 alb = "M_Eyelids_Alb.1";
@@ -406,43 +498,65 @@ namespace PlayerViewer.VTuber
             VTuberConfig cfg,
             float jawOpen,
             float smileAvg,
+            float frownAvg,
             float funnel,
             float pucker,
+            float smileAsym,
             float dt
         )
         {
-            int targetIdx = 0; // Mouth00_Model: smoothly deformed rigged mouth
+            // Verified Splatoon Mouth00..04 sculpted meshes:
+            //   Mouth00: closed neutral
+            //   Mouth01: closed frown / grimace / smirk
+            //   Mouth02: closed happy smile
+            //   Mouth03: sculpted open happy smile (ComeOn / Win13 / WaveHands)
+            //   Mouth04: sculpted open round/O/talking/worried (TalkOnPhone / WaitDamage)
+            int targetIdx = 0;
+            float round = Math.Max(funnel, pucker);
             switch (Expression)
             {
                 case VTuberExpression.Happy:
-                    targetIdx = jawOpen > 0.35f ? 3 : 2;
+                    targetIdx = jawOpen > 0.20f ? 3 : 2;
                     break;
                 case VTuberExpression.Smirk:
-                    targetIdx = 1;
+                    targetIdx = jawOpen > 0.25f ? 3 : 1;
                     break;
                 case VTuberExpression.Surprised:
                     targetIdx = 4;
                     break;
                 case VTuberExpression.Wince:
-                    targetIdx = 0;
+                case VTuberExpression.Angry:
+                    targetIdx = jawOpen > 0.25f ? 4 : 1;
                     break;
                 case VTuberExpression.Auto when cfg.AutoMouthShapes:
-                    if (jawOpen > 0.58f && smileAvg > 0.52f)
-                        targetIdx = 3; // big happy open shout
-                    else if (jawOpen > 0.25f && (funnel > 0.55f || pucker > 0.65f))
-                        targetIdx = 4; // surprised O-mouth
-                    else if (smileAvg > 0.65f && jawOpen > 0.15f)
-                        targetIdx = 2; // cheerful open smile
+                    if (jawOpen > 0.34f)
+                    {
+                        // Only switch to the sculpted wide-open meshes once genuinely open/speaking
+                        // so slight mouth opening stays smooth and subtle on Mouth00..02!
+                        if (round > 0.30f || frownAvg > 0.28f)
+                            targetIdx = 4; // O-mouth / round vowel / worried open
+                        else if (smileAvg > 0.28f)
+                            targetIdx = 3; // happy open smile / cheerful speech
+                        else
+                            targetIdx = 4; // neutral open talking mouth
+                    }
                     else
-                        targetIdx = 0;
+                    {
+                        if (frownAvg > 0.32f || (smileAsym > 0.34f && smileAvg < 0.55f))
+                            targetIdx = 1; // frown / asymmetric smirk
+                        else if (smileAvg > 0.36f)
+                            targetIdx = 2; // closed smile
+                        else
+                            targetIdx = 0; // neutral closed / lightly parted
+                    }
                     break;
             }
 
             if (targetIdx != _activeMouthIdx)
             {
                 _mouthHoldTimer += dt;
-                // Brief 60ms debounce prevents flicker between mesh variants during speech
-                if (_mouthHoldTimer >= 0.06f || Expression != VTuberExpression.Auto)
+                // Crisp 35ms debounce prevents single-frame flicker without delaying speech
+                if (_mouthHoldTimer >= 0.035f || Expression != VTuberExpression.Auto)
                 {
                     _activeMouthIdx = targetIdx;
                     _mouthHoldTimer = 0f;

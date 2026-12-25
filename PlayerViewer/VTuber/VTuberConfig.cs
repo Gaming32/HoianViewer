@@ -22,12 +22,18 @@ namespace PlayerViewer.VTuber
         public bool NeutralizeAnimHead = true; // cancel base animation's head bob so webcam owns the head
         public float EyeGazeGain = 1.1f;
         public float BlinkSensitivity = 1.15f;
-        public float MouthOpenGain = 1.25f;
+        public float MouthOpenGain = 1.0f;
         public float MouthSmileGain = 1.0f;
         public float BrowGain = 1.1f;
         public bool AutoMouthShapes = true;  // auto-switch Mouth00..Mouth04 on big smiles/O-mouths
         public bool AutoHappyEyes = true;    // ^ ^ eyes on big smile + eye squint
         public bool AutoBlinkWhenIdle = true;
+
+        // Microphone Audio Lip-Sync (Visemes: A / I / U / E / O / S)
+        public bool AudioLipSyncEnabled = false;
+        public string AudioDevice = ""; // empty = default system microphone
+        public float AudioGateDb = -40f;
+        public float AudioGain = 1.2f;
 
         // OBS Browser Source Web Server
         public bool ObsAutoStart = false;
@@ -53,6 +59,9 @@ namespace PlayerViewer.VTuber
             MouthOpenGain = Math.Clamp(MouthOpenGain, 0f, 2.5f);
             MouthSmileGain = Math.Clamp(MouthSmileGain, 0f, 2.5f);
             BrowGain = Math.Clamp(BrowGain, 0f, 2.5f);
+            AudioDevice ??= "";
+            AudioGateDb = Math.Clamp(AudioGateDb, -65f, -5f);
+            AudioGain = Math.Clamp(AudioGain, 0.2f, 3.0f);
             ObsPort = Math.Clamp(ObsPort, 1024, 65535);
             ObsResIndex = Math.Clamp(ObsResIndex, 0, 4);
             ObsFps = ObsFps >= 45 ? 60 : 30;

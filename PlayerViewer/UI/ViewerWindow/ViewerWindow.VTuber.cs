@@ -20,10 +20,13 @@ namespace PlayerViewer.UI
         FaceTrackState _vtuberState;
         SplatoonRigDriver _vtuberRig;
         WebcamFaceTracker _webcamTracker;
+        AudioLipSync _audioLipSync;
         ObsStreamServer _obsServer;
 
         List<CameraDeviceInfo> _cameras = new();
         int _selectedCamIdx;
+        List<AudioDeviceInfo> _mics = new();
+        int _selectedMicIdx;
 
         // Live webcam preview GL texture
         int _camPreviewTex;
@@ -67,18 +70,38 @@ namespace PlayerViewer.UI
         VTuberConfig VT => _config.VTuber;
 
         bool ObsStreamingActive =>
-            _obsServer != null && _obsServer.IsRunning && (_obsServer.ClientCount > 0 || _vtuberState?.FaceActive == true);
+            _obsServer != null
+            && _obsServer.IsRunning
+            && (
+                _obsServer.ClientCount > 0
+                || _vtuberState?.FaceActive == true
+                || _audioLipSync?.IsRunning == true
+            );
 
         void InitVTuber()
         {
             _vtuberState = new FaceTrackState();
             _vtuberRig = new SplatoonRigDriver();
             _webcamTracker = new WebcamFaceTracker(_vtuberState);
+            _audioLipSync = new AudioLipSync();
             _obsServer = new ObsStreamServer(_vtuberState);
             RefreshCameras();
+            RefreshMicrophones();
 
             if (VT.ObsAutoStart)
                 _obsServer.Start(VT.ObsPort);
+        }
+
+        void RefreshMicrophones()
+        {
+            _mics = AudioLipSync.EnumerateMicrophones();
+            _selectedMicIdx = 0;
+            if (!string.IsNullOrEmpty(VT.AudioDevice))
+            {
+                int found = _mics.FindIndex(m => m.Id == VT.AudioDevice);
+                if (found >= 0)
+                    _selectedMicIdx = found;
+            }
         }
 
         void RefreshCameras()
@@ -120,7 +143,10 @@ namespace PlayerViewer.UI
             _scene.OnPostAnimUpdate = (scene, dt) =>
             {
                 if (VT.Enabled && _standalone == null && _effect == null)
-                    _vtuberRig.Apply(scene, in _vtuberState.Smoothed, VT, dt);
+                {
+                    var vis = _audioLipSync != null ? _audioLipSync.Smoothed : default;
+                    _vtuberRig.Apply(scene, in _vtuberState.Smoothed, in vis, VT, dt);
+                }
             };
         }
 
@@ -143,6 +169,7 @@ namespace PlayerViewer.UI
                 return;
 
             _vtuberState.Step(dt, VT, _vtuberManualTest ? _manualTestFrame : null);
+            _audioLipSync?.Step(dt);
         }
 
         bool _prevF9;
@@ -245,6 +272,7 @@ namespace PlayerViewer.UI
         void DisposeVTuber()
         {
             _webcamTracker?.Dispose();
+            _audioLipSync?.Dispose();
             _obsServer?.Dispose();
         }
 
@@ -430,6 +458,87 @@ namespace PlayerViewer.UI
                 float aspect = (float)_camPreviewH / _camPreviewW;
                 var imgSize = new Vector2(availW, availW * aspect);
                 ImGui.Image((IntPtr)_camPreviewTex, imgSize);
+            }
+
+            // --- Audio Lip-Sync (Microphone Visemes) ---
+            Widgets.SectionHeader("Microphone Lip-Sync (Visemes)");
+            string[] micLabels = _mics.Select(m => m.DisplayName).ToArray();
+            if (micLabels.Length > 0)
+            {
+                float btnW = Widgets.ButtonWidth("Refresh");
+                ImGui.SetNextItemWidth(-(btnW + ImGui.GetStyle().ItemSpacing.X));
+                if (Widgets.ComboIndex("##mic", ref _selectedMicIdx, micLabels))
+                {
+                    VT.AudioDevice = _mics[_selectedMicIdx].Id;
+                    _vtDirty = true;
+                    if (_audioLipSync.IsRunning)
+                        _audioLipSync.Start(VT);
+                }
+                ImGui.SameLine();
+                if (Widgets.Button("Refresh##mic"))
+                    RefreshMicrophones();
+            }
+
+            bool micRunning = _audioLipSync.IsRunning;
+            if (
+                Widgets.Button(
+                    micRunning ? "Stop Mic Lip-Sync" : "Start Mic Lip-Sync",
+                    new Vector2(-1, 0),
+                    accent: !micRunning
+                )
+            )
+            {
+                if (micRunning)
+                {
+                    _audioLipSync.Stop();
+                    VT.AudioLipSyncEnabled = false;
+                    _vtDirty = true;
+                }
+                else
+                {
+                    VT.Enabled = true;
+                    VT.AudioLipSyncEnabled = true;
+                    _vtDirty = true;
+                    _audioLipSync.Start(VT);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(_audioLipSync.ErrorMessage))
+                Widgets.ErrorText(_audioLipSync.ErrorMessage);
+
+            ImGui.SetNextItemWidth(-1);
+            Widgets.SliderFloat(
+                "##micgate",
+                VT.AudioGateDb,
+                -60f,
+                -15f,
+                v => VT.AudioGateDb = v,
+                () => _vtDirty = true,
+                "Noise Gate %.0f dB"
+            );
+            ImGui.SetNextItemWidth(-1);
+            Widgets.SliderFloat(
+                "##micgain",
+                VT.AudioGain,
+                0.3f,
+                2.5f,
+                v => VT.AudioGain = v,
+                () => _vtDirty = true,
+                "Mic Lip-Sync Gain %.2fx"
+            );
+
+            if (micRunning)
+            {
+                var vis = _audioLipSync.Smoothed;
+                float dbNorm = Math.Clamp((vis.LevelDb + 65f) / 65f, 0f, 1f);
+                DrawMeter(
+                    "Mic Level",
+                    dbNorm,
+                    $"{vis.LevelDb:F0} dB  [{(vis.IsSpeaking ? vis.Dominant : "quiet")}]"
+                );
+                Widgets.DimText(
+                    $"Visemes  A:{vis.A:0.00}  I:{vis.I:0.00}  U:{vis.U:0.00}  E:{vis.E:0.00}  O:{vis.O:0.00}  S:{vis.S:0.00}"
+                );
             }
 
             Widgets.SectionHeader("Browser Webcam Tracker (Zero-Install Fallback)");
@@ -671,9 +780,9 @@ namespace PlayerViewer.UI
             ImGui.SetNextItemWidth(-1);
             Widgets.SliderFloat("##vtblink", VT.BlinkSensitivity, 0.3f, 2.2f, v => VT.BlinkSensitivity = v, () => _vtDirty = true, "Blink Sensitivity %.2fx");
             ImGui.SetNextItemWidth(-1);
-            Widgets.SliderFloat("##vtjaw", VT.MouthOpenGain, 0f, 2.2f, v => VT.MouthOpenGain = v, () => _vtDirty = true, "Mouth Open %.2fx");
+            Widgets.SliderFloat("##vtjaw", VT.MouthOpenGain, 0f, 2.5f, v => VT.MouthOpenGain = v, () => _vtDirty = true, "Mouth Open / Speech %.2fx");
             ImGui.SetNextItemWidth(-1);
-            Widgets.SliderFloat("##vtsmile", VT.MouthSmileGain, 0f, 2.0f, v => VT.MouthSmileGain = v, () => _vtDirty = true, "Mouth Smile %.2fx");
+            Widgets.SliderFloat("##vtsmile", VT.MouthSmileGain, 0f, 2.5f, v => VT.MouthSmileGain = v, () => _vtDirty = true, "Mouth Expression %.2fx");
             ImGui.SetNextItemWidth(-1);
             Widgets.SliderFloat("##vtbrow", VT.BrowGain, 0f, 2.0f, v => VT.BrowGain = v, () => _vtDirty = true, "Eyebrows %.2fx");
 
@@ -756,7 +865,13 @@ namespace PlayerViewer.UI
                 ImGui.SetNextItemWidth(-1);
                 Widgets.SliderFloat("##tsmile", _manualTestFrame.MouthSmileLeft, 0f, 1f, v => { _manualTestFrame.MouthSmileLeft = v; _manualTestFrame.MouthSmileRight = v; }, null, "Smile %.2f");
                 ImGui.SetNextItemWidth(-1);
+                Widgets.SliderFloat("##tfrown", _manualTestFrame.MouthFrownLeft, 0f, 1f, v => { _manualTestFrame.MouthFrownLeft = v; _manualTestFrame.MouthFrownRight = v; }, null, "Frown %.2f");
+                ImGui.SetNextItemWidth(-1);
                 Widgets.SliderFloat("##tfunnel", _manualTestFrame.MouthFunnel, 0f, 1f, v => _manualTestFrame.MouthFunnel = v, null, "O-Mouth (Funnel) %.2f");
+                ImGui.SetNextItemWidth(-1);
+                Widgets.SliderFloat("##tpucker", _manualTestFrame.MouthPucker, 0f, 1f, v => _manualTestFrame.MouthPucker = v, null, "Pucker (OO) %.2f");
+                ImGui.SetNextItemWidth(-1);
+                Widgets.SliderFloat("##tstretch", _manualTestFrame.MouthStretchLeft, 0f, 1f, v => { _manualTestFrame.MouthStretchLeft = v; _manualTestFrame.MouthStretchRight = v; }, null, "Wide (EE) %.2f");
                 ImGui.SetNextItemWidth(-1);
                 Widgets.SliderFloat("##tbrow", _manualTestFrame.BrowInnerUp, 0f, 1f, v => { _manualTestFrame.BrowInnerUp = v; _manualTestFrame.BrowOuterUpLeft = v; _manualTestFrame.BrowOuterUpRight = v; }, null, "Brow Raise %.2f");
                 ImGui.SetNextItemWidth(-1);

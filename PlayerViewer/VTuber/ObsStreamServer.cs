@@ -765,6 +765,12 @@ namespace PlayerViewer.VTuber
           sml: bs.mouthSmileLeft||0, smr: bs.mouthSmileRight||0,
           frl: bs.mouthFrownLeft||0, frr: bs.mouthFrownRight||0,
           fnl: bs.mouthFunnel||0, pck: bs.mouthPucker||0, mcl: bs.mouthClose||0,
+          mul: bs.mouthUpperUpLeft||0, mur: bs.mouthUpperUpRight||0,
+          mdl: bs.mouthLowerDownLeft||0, mdr: bs.mouthLowerDownRight||0,
+          msl: bs.mouthStretchLeft||0, msr: bs.mouthStretchRight||0,
+          mpl: bs.mouthPressLeft||0, mpr: bs.mouthPressRight||0,
+          mshl: bs.mouthShrugLower||0, mshu: bs.mouthShrugUpper||0,
+          ml: bs.mouthLeft||0, mr: bs.mouthRight||0,
           cp: bs.cheekPuff||0, csl: bs.cheekSquintLeft||0, csr: bs.cheekSquintRight||0,
           biu: bs.browInnerUp||0, bdl: bs.browDownLeft||0, bdr: bs.browDownRight||0,
           bol: bs.browOuterUpLeft||0, bor: bs.browOuterUpRight||0
