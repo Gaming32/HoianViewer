@@ -1016,8 +1016,181 @@ namespace PlayerViewer.UI
             GL.BindTexture(TextureTarget.Texture2D, 0);
         }
 
+        //Dedicated offscreen targets + double-buffered PBOs for zero-stall OBS streaming.
+        Framebuffer _streamScreen;
+        DepthTexture _streamDepth;
+        Framebuffer _streamFinal;
+        int _streamW,
+            _streamH,
+            _streamScale;
+        readonly int[] _streamPbos = new int[2];
+        int _streamPboIndex;
+        bool _streamPboPrimed;
+        byte[] _streamReadBuf;
+
+        /// <summary>Frames the character's head and upper body (bust shot) for VTubing.</summary>
+        public void FramePlayerBust()
+        {
+            FrameSphere(new Vector4(0, 1.32f, 0, 0.56f));
+        }
+
+        /// <summary>Frames a tight close-up of the character's face.</summary>
+        public void FramePlayerFace()
+        {
+            FrameSphere(new Vector4(0, 1.44f, 0, 0.34f));
+        }
+
+        /// <summary>
+        /// Renders the scene into a reusable offscreen target for the OBS Browser Source and
+        /// performs an asynchronous double-buffered PBO readback so the render loop never stalls.
+        /// Invokes <paramref name="onFrame"/> with bottom-up RGBA8 bytes once a PBO completes.
+        /// </summary>
+        public void CaptureStreamFrame(
+            IViewScene scene,
+            int width,
+            int height,
+            int supersample,
+            System.Numerics.Vector3 background,
+            bool transparent,
+            Action<ReadOnlySpan<byte>, int, int> onFrame
+        )
+        {
+            if (scene == null || width < 16 || height < 16)
+                return;
+
+            int scale = ClampSupersample(Math.Clamp(supersample, 1, 2), width, height);
+            EnsureStreamBuffers(width, height, scale);
+            if (_streamScreen == null || _streamFinal == null)
+                return;
+
+            RenderInternal(
+                scene,
+                _streamScreen,
+                _streamFinal,
+                width,
+                height,
+                scale,
+                new System.Numerics.Vector4(
+                    background.X,
+                    background.Y,
+                    background.Z,
+                    transparent ? 0 : 1
+                ),
+                transparent,
+                _streamDepth,
+                materialOverlay: false
+            );
+
+            int byteCount = width * height * 4;
+            int writeIdx = _streamPboIndex;
+            int readIdx = 1 - _streamPboIndex;
+            _streamPboIndex = readIdx;
+
+            _streamFinal.Bind();
+            GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
+            GL.BindBuffer(BufferTarget.PixelPackBuffer, _streamPbos[writeIdx]);
+            GL.ReadPixels(0, 0, width, height, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+
+            if (_streamPboPrimed)
+            {
+                GL.BindBuffer(BufferTarget.PixelPackBuffer, _streamPbos[readIdx]);
+                IntPtr ptr = GL.MapBuffer(BufferTarget.PixelPackBuffer, BufferAccess.ReadOnly);
+                if (ptr != IntPtr.Zero)
+                {
+                    try
+                    {
+                        if (_streamReadBuf == null || _streamReadBuf.Length < byteCount)
+                            _streamReadBuf = new byte[byteCount];
+                        System.Runtime.InteropServices.Marshal.Copy(ptr, _streamReadBuf, 0, byteCount);
+                        if (!transparent)
+                            for (int i = 3; i < byteCount; i += 4)
+                                _streamReadBuf[i] = 255;
+                        onFrame(_streamReadBuf.AsSpan(0, byteCount), width, height);
+                    }
+                    finally
+                    {
+                        GL.UnmapBuffer(BufferTarget.PixelPackBuffer);
+                    }
+                }
+            }
+            else
+            {
+                _streamPboPrimed = true;
+            }
+
+            GL.BindBuffer(BufferTarget.PixelPackBuffer, 0);
+            _streamFinal.Unbind();
+            Camera.UpdateMatrices();
+        }
+
+        void EnsureStreamBuffers(int width, int height, int scale)
+        {
+            if (
+                _streamScreen != null
+                && _streamW == width
+                && _streamH == height
+                && _streamScale == scale
+            )
+                return;
+
+            DisposeStreamBuffers();
+            _streamScreen = CreateScreenBuffer(width * scale, height * scale, out _streamDepth);
+            _streamFinal = new Framebuffer(
+                FramebufferTarget.Framebuffer,
+                width,
+                height,
+                PixelInternalFormat.Rgba8,
+                1
+            );
+            if (
+                _streamScreen.GetStatus() != FramebufferErrorCode.FramebufferComplete
+                || _streamFinal.GetStatus() != FramebufferErrorCode.FramebufferComplete
+            )
+            {
+                DisposeStreamBuffers();
+                return;
+            }
+
+            int byteCount = width * height * 4;
+            GL.GenBuffers(2, _streamPbos);
+            for (int i = 0; i < 2; i++)
+            {
+                GL.BindBuffer(BufferTarget.PixelPackBuffer, _streamPbos[i]);
+                GL.BufferData(
+                    BufferTarget.PixelPackBuffer,
+                    byteCount,
+                    IntPtr.Zero,
+                    BufferUsageHint.StreamRead
+                );
+            }
+            GL.BindBuffer(BufferTarget.PixelPackBuffer, 0);
+
+            _streamW = width;
+            _streamH = height;
+            _streamScale = scale;
+            _streamPboIndex = 0;
+            _streamPboPrimed = false;
+        }
+
+        public void DisposeStreamBuffers()
+        {
+            if (_streamPbos[0] != 0 || _streamPbos[1] != 0)
+            {
+                GL.DeleteBuffers(2, _streamPbos);
+                _streamPbos[0] = _streamPbos[1] = 0;
+            }
+            DisposeFramebuffer(_streamScreen);
+            DisposeFramebuffer(_streamFinal);
+            _streamScreen = null;
+            _streamFinal = null;
+            _streamDepth = null;
+            _streamW = _streamH = _streamScale = 0;
+            _streamPboPrimed = false;
+        }
+
         public void Dispose()
         {
+            DisposeStreamBuffers();
             DisposeRefraction();
             if (_bgTex != 0)
             {

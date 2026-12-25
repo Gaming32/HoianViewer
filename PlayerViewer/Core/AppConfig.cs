@@ -336,6 +336,8 @@ namespace PlayerViewer.Core
 
         public EffectConfig Effect = new();
 
+        public VTuber.VTuberConfig VTuber = new();
+
         public AppConfig() => FromKeys();
 
         [OnDeserialized]
@@ -443,6 +445,8 @@ namespace PlayerViewer.Core
             Spiral.Normalize(GameKind.Spiral);
             Effect ??= new EffectConfig();
             Effect.Normalize();
+            VTuber ??= new VTuber.VTuberConfig();
+            VTuber.Normalize();
         }
 
         /// <summary>

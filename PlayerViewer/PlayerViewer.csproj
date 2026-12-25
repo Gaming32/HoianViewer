@@ -158,6 +158,11 @@
       CopyToOutputDirectory="PreserveNewest"
       Condition="'$(ShipOsxNatives)' == 'true' And Exists('$(CssRoot)\CafeShaderStudio\tinyfiledialogs.dylib')"
     />
+    <Content
+      Include="..\tools\face_tracker\tracker.py"
+      Link="face_tracker\tracker.py"
+      CopyToOutputDirectory="PreserveNewest"
+    />
   </ItemGroup>
 
   <!-- Toolbox.Core's PluginManager discovers file formats by scanning <exe>/Plugins/*.dll,
@@ -279,6 +284,12 @@
       SourceFiles="@(PublishResourceFile)"
       DestinationFiles="@(PublishResourceFile->'$(PublishDir)Resources\%(RecursiveDir)%(Filename)%(Extension)')"
       SkipUnchangedFiles="true"
+    />
+    <Copy
+      SourceFiles="$(MSBuildThisFileDirectory)..\tools\face_tracker\tracker.py"
+      DestinationFiles="$(PublishDir)face_tracker\tracker.py"
+      SkipUnchangedFiles="true"
+      Condition="Exists('$(MSBuildThisFileDirectory)..\tools\face_tracker\tracker.py')"
     />
   </Target>
 

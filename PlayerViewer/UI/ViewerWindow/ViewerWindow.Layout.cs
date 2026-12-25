@@ -91,6 +91,7 @@ namespace PlayerViewer.UI
         {
             HandleSimulationKey();
             DrawSettingsWindow();
+            DrawVTuberWindow();
             DrawMaterialEditorWindow();
             DrawClothInspectorWindow();
             DrawClothAuthorWindows();
@@ -175,6 +176,8 @@ namespace PlayerViewer.UI
 
             if (ImGui.MenuItem("Settings"))
                 _showSettings = true;
+            if (ImGui.MenuItem("VTuber"))
+                _showVTuber = !_showVTuber;
             if (ImGui.BeginMenu("Game"))
             {
                 NoteBarWindow();

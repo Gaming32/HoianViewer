@@ -68,6 +68,12 @@ namespace PlayerViewer.Player
 
         public event Action OnPartsChanged;
 
+        /// <summary>Optional pre-animation hook (e.g. VTuber rig resetting controlled bone controllers).</summary>
+        public Action<PlayerScene> OnBeforeAnimUpdate;
+
+        /// <summary>Optional post-animation hook run before part welding and hair cloth physics.</summary>
+        public Action<PlayerScene, float> OnPostAnimUpdate;
+
         int _renderIdCounter = 0;
         readonly AlphaMaskSystem _alphaMask = new();
         List<FMAT> _bodyMaskMaterials; //M_Body materials with the _o0 override active
@@ -1677,6 +1683,8 @@ namespace PlayerViewer.Player
                     AnimFrame = frameCount - 1;
             }
 
+            OnBeforeAnimUpdate?.Invoke(this);
+
             if (CurrentSkeletal != null)
             {
                 CurrentSkeletal.SetFrame(AnimFrame);
@@ -1698,6 +1706,8 @@ namespace PlayerViewer.Player
                 );
             if (CurrentBoneVis != null)
                 ScopedAnimPlayer.ApplyBoneVisAnim(CurrentBoneVis, AnimFrame, Human.Skeleton);
+
+            OnPostAnimUpdate?.Invoke(this, deltaSeconds);
 
             //Material anims can rewrite AnimatedSamplers; keep the mask redirect alive.
             ApplyBodyMaskSampler();

@@ -164,6 +164,7 @@ namespace PlayerViewer.UI
 
             _pipeline = new ScenePipeline();
             _pipeline.Init();
+            InitVTuber();
 
             if (Romfs.IsValidRoot(_config.Active.RomfsPath, _config.CurrentGame))
                 _needsLoad = true;
@@ -212,6 +213,7 @@ namespace PlayerViewer.UI
                 InitLists();
 
                 _scene = new PlayerScene(_romfs, _db);
+                AttachVTuberToScene();
                 if (state != null)
                 {
                     state.Restore(_scene, _db);
@@ -476,6 +478,7 @@ namespace PlayerViewer.UI
         protected override void OnUnload(EventArgs e)
         {
             //Still has the GL context, which the icon textures need to be deleted.
+            DisposeVTuberGl();
             DisposeLists();
             _background?.Dispose();
             base.OnUnload(e);
@@ -483,6 +486,7 @@ namespace PlayerViewer.UI
 
         protected override void OnClosed(EventArgs e)
         {
+            DisposeVTuber();
             //Aborts any in-flight capture/encode and deletes the temp raw buffer.
             _bufferedExporter?.Dispose();
             //Stops the loop analysis thread.
@@ -519,8 +523,8 @@ namespace PlayerViewer.UI
             {
                 base.OnRenderFrame(e);
                 //Minimised, nothing can be seen, so the frame is skipped rather than spun,
-                //unless an export is running. The clock restarts, so the restore is no big step.
-                if (WindowState == WindowState.Minimized && !ExportBusy)
+                //unless an export or OBS stream is running. The clock restarts, so the restore is no big step.
+                if (WindowState == WindowState.Minimized && !ExportBusy && !ObsStreamingActive)
                 {
                     _lastFrameTime = -1;
                     _config.FlushPending();
@@ -615,6 +619,7 @@ namespace PlayerViewer.UI
             }
             else if (_scene != null)
             {
+                StepVTuber(dt);
                 _scene.Update(dt);
                 _uiFrame = _scene.AnimFrame;
             }
@@ -654,6 +659,8 @@ namespace PlayerViewer.UI
             //Frame-exact export: capture this frame synchronously, then advance the timeline.
             if (_animExporting)
                 CaptureAnimExportFrame();
+            else
+                PumpObsStream();
 
             _config.FlushPending();
         }
