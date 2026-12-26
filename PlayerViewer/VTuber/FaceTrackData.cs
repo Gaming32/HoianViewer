@@ -251,24 +251,22 @@ namespace PlayerViewer.VTuber
             Smoothed.TrackerFps = live ? raw.TrackerFps : 0f;
             Smoothed.Timestamp = raw.Timestamp;
 
-            float tYaw = detected ? raw.Yaw - NeutralYaw : 0f;
-            float tPitch = detected ? raw.Pitch - NeutralPitch : 0f;
-            float tRoll = detected ? raw.Roll - NeutralRoll : 0f;
-            float tX = detected ? raw.HeadX - NeutralX : 0f;
-            float tY = detected ? raw.HeadY - NeutralY : 0f;
-            float tZ = detected ? raw.HeadZ - NeutralZ : 0f;
-
-            // When face is lost, drift smoothly back toward neutral
-            float useHeadCutoff = detected ? headCutoff : 0.8f;
-            Smoothed.Yaw = _fYaw.Filter(tYaw, dt, useHeadCutoff, headBeta);
-            Smoothed.Pitch = _fPitch.Filter(tPitch, dt, useHeadCutoff, headBeta);
-            Smoothed.Roll = _fRoll.Filter(tRoll, dt, useHeadCutoff, headBeta);
-            Smoothed.HeadX = _fHeadX.Filter(tX, dt, useHeadCutoff, headBeta);
-            Smoothed.HeadY = _fHeadY.Filter(tY, dt, useHeadCutoff, headBeta);
-            Smoothed.HeadZ = _fHeadZ.Filter(tZ, dt, useHeadCutoff, headBeta);
-
             if (detected)
             {
+                float tYaw = raw.Yaw - NeutralYaw;
+                float tPitch = raw.Pitch - NeutralPitch;
+                float tRoll = raw.Roll - NeutralRoll;
+                float tX = raw.HeadX - NeutralX;
+                float tY = raw.HeadY - NeutralY;
+                float tZ = raw.HeadZ - NeutralZ;
+
+                Smoothed.Yaw = _fYaw.Filter(tYaw, dt, headCutoff, headBeta);
+                Smoothed.Pitch = _fPitch.Filter(tPitch, dt, headCutoff, headBeta);
+                Smoothed.Roll = _fRoll.Filter(tRoll, dt, headCutoff, headBeta);
+                Smoothed.HeadX = _fHeadX.Filter(tX, dt, headCutoff, headBeta);
+                Smoothed.HeadY = _fHeadY.Filter(tY, dt, headCutoff, headBeta);
+                Smoothed.HeadZ = _fHeadZ.Filter(tZ, dt, headCutoff, headBeta);
+
                 Smoothed.BlinkLeft = _fBlinkL.Filter(raw.BlinkLeft, dt, blinkCutoff, 0.2f);
                 Smoothed.BlinkRight = _fBlinkR.Filter(raw.BlinkRight, dt, blinkCutoff, 0.2f);
                 Smoothed.EyeSquintLeft = _fSquintL.Filter(raw.EyeSquintLeft, dt, faceCutoff, faceBeta);
@@ -308,41 +306,13 @@ namespace PlayerViewer.VTuber
                 Smoothed.BrowOuterUpLeft = _fBrowOutL.Filter(raw.BrowOuterUpLeft, dt, faceCutoff, faceBeta);
                 Smoothed.BrowOuterUpRight = _fBrowOutR.Filter(raw.BrowOuterUpRight, dt, faceCutoff, faceBeta);
             }
-            else
+            else if (cfg.AutoBlinkWhenIdle)
             {
-                float autoBlink = cfg.AutoBlinkWhenIdle ? StepAutoBlink(dt) : 0f;
+                // Hold the last tracked head & face pose until tracking is regained;
+                // only run optional idle auto-blink.
+                float autoBlink = StepAutoBlink(dt);
                 Smoothed.BlinkLeft = _fBlinkL.Filter(autoBlink, dt, 12f, 0.1f);
                 Smoothed.BlinkRight = _fBlinkR.Filter(autoBlink, dt, 12f, 0.1f);
-                Smoothed.EyeSquintLeft = _fSquintL.Filter(0f, dt, 2f, 0f);
-                Smoothed.EyeSquintRight = _fSquintR.Filter(0f, dt, 2f, 0f);
-                Smoothed.GazeX = _fGazeX.Filter(0f, dt, 2f, 0f);
-                Smoothed.GazeY = _fGazeY.Filter(0f, dt, 2f, 0f);
-                Smoothed.JawOpen = _fJaw.Filter(0f, dt, 4f, 0f);
-                Smoothed.MouthClose = _fMouthClose.Filter(0f, dt, 4f, 0f);
-                float lipPart0 = _fLipPart.Filter(0f, dt, 4f, 0f);
-                Smoothed.MouthUpperUpLeft = Smoothed.MouthUpperUpRight = lipPart0;
-                Smoothed.MouthLowerDownLeft = Smoothed.MouthLowerDownRight = lipPart0;
-                Smoothed.MouthSmileLeft = _fSmileL.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthSmileRight = _fSmileR.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthFrownLeft = _fFrownL.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthFrownRight = _fFrownR.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthFunnel = _fFunnel.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthPucker = _fPucker.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthStretchLeft = _fStretchL.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthStretchRight = _fStretchR.Filter(0f, dt, 2f, 0f);
-                float press0 = _fPress.Filter(0f, dt, 4f, 0f);
-                Smoothed.MouthPressLeft = Smoothed.MouthPressRight = press0;
-                Smoothed.MouthShrugLower = _fShrugLower.Filter(0f, dt, 2f, 0f);
-                float shift0 = _fMouthShift.Filter(0f, dt, 2f, 0f);
-                Smoothed.MouthLeft = Math.Max(0f, shift0);
-                Smoothed.MouthRight = Math.Max(0f, -shift0);
-                Smoothed.CheekSquintLeft = _fCheekL.Filter(0f, dt, 2f, 0f);
-                Smoothed.CheekSquintRight = _fCheekR.Filter(0f, dt, 2f, 0f);
-                Smoothed.BrowInnerUp = _fBrowInner.Filter(0f, dt, 2f, 0f);
-                Smoothed.BrowDownLeft = _fBrowDownL.Filter(0f, dt, 2f, 0f);
-                Smoothed.BrowDownRight = _fBrowDownR.Filter(0f, dt, 2f, 0f);
-                Smoothed.BrowOuterUpLeft = _fBrowOutL.Filter(0f, dt, 2f, 0f);
-                Smoothed.BrowOuterUpRight = _fBrowOutR.Filter(0f, dt, 2f, 0f);
             }
         }
 
