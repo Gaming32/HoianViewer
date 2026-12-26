@@ -7,11 +7,12 @@ namespace PlayerViewer.VTuber
     {
         Auto = 0,
         Neutral = 1,
-        Happy = 2,      // ^ ^ eyelids (M_Eyelids_Opa.5) + smile
-        Wince = 3,      // > < eyelids (M_Eyelids_Opa.4)
-        Angry = 4,      // Furrowed brows + tight mouth
-        Surprised = 5,  // Wide eyes + raised brows + Mouth04
-        Smirk = 6,      // Mouth01 + asymmetric brow
+        Happy = 2,      // Stylized closed happy eyes (Alb.1 + Opa.3) + smile
+        WinkLeft = 3,   // Viewer-left / char-right eye closed (Opa.5)
+        WinkRight = 4,  // Viewer-right / char-left eye closed (Opa.4)
+        Angry = 5,      // Furrowed brows + tight mouth
+        Surprised = 6,  // Wide eyes + raised brows + Mouth04
+        Smirk = 7,      // Mouth01 + asymmetric brow
     }
 
     /// <summary>

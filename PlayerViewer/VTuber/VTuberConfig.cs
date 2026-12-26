@@ -22,6 +22,7 @@ namespace PlayerViewer.VTuber
         public bool NeutralizeAnimHead = true; // cancel base animation's head bob so webcam owns the head
         public float EyeGazeGain = 1.1f;
         public float BlinkSensitivity = 1.15f;
+        public bool LinkEyeBlinks = false; // false = track left/right eyes independently for winking!
         public float MouthOpenGain = 1.0f;
         public float MouthSmileGain = 1.0f;
         public float BrowGain = 1.1f;

@@ -17,9 +17,14 @@ namespace PlayerViewer.VTuber
     /// Runs right after base animation evaluation and before part welding + hair cloth physics,
     /// so headgear, eyebrows, and bphcl hair physics automatically react to every movement.
     /// </summary>
-    public sealed class SplatoonRigDriver
+    public sealed class SplatoonRigDriver : IDisposable
     {
         public VTuberExpression Expression = VTuberExpression.Auto;
+
+        readonly EyelidCompositor _eyelids = new();
+
+        public void DisposeGlResources() => _eyelids.ClearCache();
+        public void Dispose() => _eyelids.Dispose();
 
         // Bones that we touch on the human skeleton; reset to rest before animation evaluation
         // so bones absent from the active animation (e.g. Wait has no mouth corner tracks)
@@ -407,48 +412,94 @@ namespace PlayerViewer.VTuber
             if (eyelidMat == null)
                 return;
 
-            // Splatoon's M_Eyelids covers both eyes symmetrically via a single opacity texture.
-            float blinkRaw = Math.Max(track.BlinkLeft, track.BlinkRight) * 0.65f
-                           + Math.Min(track.BlinkLeft, track.BlinkRight) * 0.35f;
-            float blink = Math.Clamp(blinkRaw * cfg.BlinkSensitivity, 0f, 1f);
+            // Map tracked user eyes to Character's RIGHT eye (viewer left, texture left half)
+            // and Character's LEFT eye (viewer right, texture right half):
+            //   Mirror ON:  user's left eye  -> viewer left  (char RIGHT)
+            //               user's right eye -> viewer right (char LEFT)
+            //   Mirror OFF: user's left eye  -> char LEFT
+            //               user's right eye -> char RIGHT
+            float rawR = cfg.Mirror ? track.BlinkLeft : track.BlinkRight;
+            float rawL = cfg.Mirror ? track.BlinkRight : track.BlinkLeft;
+            float sqR = cfg.Mirror ? track.EyeSquintLeft : track.EyeSquintRight;
+            float sqL = cfg.Mirror ? track.EyeSquintRight : track.EyeSquintLeft;
+
+            // Map raw MediaPipe eyeBlink [0.07..0.63] -> [0..1] so normal blinks and winks
+            // glide smoothly through all intermediate stages and seal cleanly at 1.0.
+            float closeR = Math.Clamp((rawR - 0.07f) / 0.56f, 0f, 1.3f) * cfg.BlinkSensitivity;
+            float closeL = Math.Clamp((rawL - 0.07f) / 0.56f, 0f, 1.3f) * cfg.BlinkSensitivity;
+
+            if (cfg.LinkEyeBlinks)
+            {
+                float linked = Math.Max(closeR, closeL) * 0.65f
+                             + Math.Min(closeR, closeL) * 0.35f;
+                closeR = closeL = linked;
+            }
+            else
+            {
+                // MediaPipe reports lower eyeBlink on a single-eye wink (~0.45-0.60) because
+                // cheek/squint muscles absorb part of the signal, while the open eye picks up
+                // minor sympathy bleed. Boost the winking eye and suppress bleed on the open eye
+                // so a full single-eye wink reaches 1.0 (completely closed) cleanly.
+                float diff = MathF.Abs(closeR - closeL);
+                if (diff > 0.14f)
+                {
+                    float winkBoost = (diff - 0.14f) * 0.70f;
+                    if (closeR > closeL)
+                    {
+                        closeR += winkBoost + sqR * 0.35f;
+                        closeL = Math.Max(0f, closeL - diff * 0.50f);
+                    }
+                    else
+                    {
+                        closeL += winkBoost + sqL * 0.35f;
+                        closeR = Math.Max(0f, closeR - diff * 0.50f);
+                    }
+                }
+            }
+
+            closeR = Math.Clamp(closeR, 0f, 1f);
+            closeL = Math.Clamp(closeL, 0f, 1f);
 
             string alb = "M_Eyelids_Alb.0";
             string opa;
 
-            if (Expression == VTuberExpression.Happy)
+            switch (Expression)
             {
-                alb = "M_Eyelids_Alb.1";
-                opa = "M_Eyelids_Opa.5"; // ^ ^ happy eyes
-            }
-            else if (Expression == VTuberExpression.Wince)
-            {
-                alb = "M_Eyelids_Alb.1";
-                opa = "M_Eyelids_Opa.4"; // > < wince eyes
-            }
-            else if (Expression == VTuberExpression.Surprised)
-            {
-                opa = "M_Eyelids_Opa.0";
-            }
-            else if (
-                Expression == VTuberExpression.Auto
-                && cfg.AutoHappyEyes
-                && smileAvg > 0.80f
-                && (blink > 0.50f || squintAvg > 0.52f)
-            )
-            {
-                alb = "M_Eyelids_Alb.1";
-                opa = "M_Eyelids_Opa.5";
-            }
-            else
-            {
-                // 4-step Blink sequence matching Nintendo's Blink TPA: Opa.0 -> .1 -> .2 -> .3
-                opa = blink switch
-                {
-                    >= 0.72f => "M_Eyelids_Opa.3",
-                    >= 0.48f => "M_Eyelids_Opa.2",
-                    >= 0.25f => "M_Eyelids_Opa.1",
-                    _ => "M_Eyelids_Opa.0",
-                };
+                case VTuberExpression.Happy:
+                    alb = "M_Eyelids_Alb.1";
+                    opa = "M_Eyelids_Opa.3";
+                    break;
+                case VTuberExpression.WinkLeft:
+                    // Viewer-left (char RIGHT) closed, other open
+                    alb = "M_Eyelids_Alb.1";
+                    opa = "M_Eyelids_Opa.5";
+                    break;
+                case VTuberExpression.WinkRight:
+                    // Viewer-right (char LEFT) closed, other open
+                    alb = "M_Eyelids_Alb.1";
+                    opa = "M_Eyelids_Opa.4";
+                    break;
+                case VTuberExpression.Surprised:
+                    opa = "M_Eyelids_Opa.0";
+                    break;
+                default:
+                    if (
+                        Expression == VTuberExpression.Auto
+                        && cfg.AutoHappyEyes
+                        && smileAvg > 0.78f
+                        && (closeR >= 0.92f || closeL >= 0.92f || squintAvg > 0.52f)
+                    )
+                    {
+                        alb = "M_Eyelids_Alb.1";
+                        float hr = squintAvg > 0.52f ? Math.Max(closeR, 1f) : closeR;
+                        float hl = squintAvg > 0.52f ? Math.Max(closeL, 1f) : closeL;
+                        opa = _eyelids.ResolveOpacityTexture(scene.Human, hr, hl);
+                    }
+                    else
+                    {
+                        opa = _eyelids.ResolveOpacityTexture(scene.Human, closeR, closeL);
+                    }
+                    break;
             }
 
             eyelidMat.AnimatedSamplers["_a0"] = alb;
@@ -524,7 +575,10 @@ namespace PlayerViewer.VTuber
                 case VTuberExpression.Surprised:
                     targetIdx = 4;
                     break;
-                case VTuberExpression.Wince:
+                case VTuberExpression.WinkLeft:
+                case VTuberExpression.WinkRight:
+                    targetIdx = jawOpen > 0.25f ? 3 : 2;
+                    break;
                 case VTuberExpression.Angry:
                     targetIdx = jawOpen > 0.25f ? 4 : 1;
                     break;

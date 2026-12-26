@@ -60,8 +60,9 @@ namespace PlayerViewer.UI
         {
             ("Auto", VTuberExpression.Auto),
             ("Neutral", VTuberExpression.Neutral),
-            ("Happy ^ ^", VTuberExpression.Happy),
-            ("Wince > <", VTuberExpression.Wince),
+            ("Happy", VTuberExpression.Happy),
+            ("Wink Left", VTuberExpression.WinkLeft),
+            ("Wink Right", VTuberExpression.WinkRight),
             ("Angry", VTuberExpression.Angry),
             ("Surprised", VTuberExpression.Surprised),
             ("Smirk", VTuberExpression.Smirk),
@@ -262,6 +263,7 @@ namespace PlayerViewer.UI
 
         void DisposeVTuberGl()
         {
+            _vtuberRig?.DisposeGlResources();
             if (_camPreviewTex != 0)
             {
                 GL.DeleteTexture(_camPreviewTex);
@@ -787,6 +789,12 @@ namespace PlayerViewer.UI
             Widgets.SliderFloat("##vtbrow", VT.BrowGain, 0f, 2.0f, v => VT.BrowGain = v, () => _vtDirty = true, "Eyebrows %.2fx");
 
             Widgets.Checkbox(
+                "Link Eye Blinks (disable winking)",
+                VT.LinkEyeBlinks,
+                v => VT.LinkEyeBlinks = v,
+                () => _vtDirty = true
+            );
+            Widgets.Checkbox(
                 "Auto Mouth Shapes (Mouth00..04)",
                 VT.AutoMouthShapes,
                 v => VT.AutoMouthShapes = v,
@@ -855,7 +863,9 @@ namespace PlayerViewer.UI
                 ImGui.SetNextItemWidth(-1);
                 Widgets.SliderFloat("##troll", _manualTestFrame.Roll, -30f, 30f, v => _manualTestFrame.Roll = v, null, "Roll %.1f deg");
                 ImGui.SetNextItemWidth(-1);
-                Widgets.SliderFloat("##tblink", _manualTestFrame.BlinkLeft, 0f, 1f, v => { _manualTestFrame.BlinkLeft = v; _manualTestFrame.BlinkRight = v; }, null, "Blink %.2f");
+                Widgets.SliderFloat("##tblinkl", _manualTestFrame.BlinkLeft, 0f, 1f, v => _manualTestFrame.BlinkLeft = v, null, "Blink Left %.2f");
+                ImGui.SetNextItemWidth(-1);
+                Widgets.SliderFloat("##tblinkr", _manualTestFrame.BlinkRight, 0f, 1f, v => _manualTestFrame.BlinkRight = v, null, "Blink Right %.2f");
                 ImGui.SetNextItemWidth(-1);
                 Widgets.SliderFloat("##tgx", _manualTestFrame.GazeX, -1f, 1f, v => _manualTestFrame.GazeX = v, null, "Eye Gaze X %.2f");
                 ImGui.SetNextItemWidth(-1);
